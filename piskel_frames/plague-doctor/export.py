@@ -14,9 +14,10 @@ Three rules taken from the existing banner, and one added by this piece:
   4. NEW: this art is a graded render, not flat pixel art. The moon lives on
      10-16 colours because it is flat; grading needs an order of magnitude more.
 
-Layers are DELTA-CROPPED. The renderer stacks frames with cumulative opacity --
-frame 0 stays opaque and each later frame fades in on top and stays -- so a later
-layer only has to carry the rectangle that actually changed.
+Layers are FULL-CANVAS. The renderer stacks frames with cumulative opacity --
+frame 0 stays opaque and each later frame fades in on top and stays. They were
+delta-cropped once; the crop edges shimmered at GitHub's display scale (see the
+layer loop below, and fullframes.py, which converts an old frames.js).
 """
 import argparse, base64, io, json, os
 import cv2
@@ -79,21 +80,22 @@ def main():
 
     layers, total = [], 0
     for i, q in enumerate(quant):
-        if i == 0:
-            box = (0, 0, a.w, a.h)
-        else:
-            #  Every layer is a delta against its predecessor, because the whole
-            #  15-frame sequence loops as ONE cumulative pass: within a cycle layers
-            #  only ever switch ON, in order, and all of them reset together at the
-            #  wrap. f01 stays permanently opaque underneath, so the reset never
-            #  exposes the page ground -- no black flash.
-            d = np.abs(arrs[i] - arrs[i - 1]).max(2)
-            ys, xs = np.nonzero(d > a.thresh)
-            if len(xs) == 0:
-                layers.append(None); continue
-            box = (int(xs.min()), int(ys.min()), int(xs.max()) + 1 - int(xs.min()),
-                   int(ys.max()) + 1 - int(ys.min()))
+        if i > 0 and not (np.abs(arrs[i] - arrs[i - 1]).max(2) > a.thresh).any():
+            layers.append(None); continue
+        #  Every layer is FULL-CANVAS at (0,0). They used to be delta-cropped to the
+        #  changed rectangle, but crops start on different rows, and at GitHub's
+        #  fractional display scale (~846px wide, 1.65x) each crop edge fell between
+        #  device pixels and rounded differently from the layer below: a thin line
+        #  jumped on every switch. Layers on one shared grid cannot seam. They still
+        #  stack with cumulative opacity, and f01 stays opaque underneath, so the
+        #  wrap never exposes the page ground.
+        box = (0, 0, a.w, a.h)
         crop = q.crop((box[0], box[1], box[0] + box[2], box[1] + box[3]))
+        #  Fully opaque, really. The palette can carry an extra entry marked
+        #  transparent, and quantize() maps real pixels onto it -- about 160 a frame
+        #  were see-through holes that showed the page, or a stale earlier frame,
+        #  through the art. Dropping the tRNS table makes them their actual colour.
+        crop.info.pop('transparency', None)
         buf = io.BytesIO(); crop.save(buf, 'PNG', optimize=True)
         raw = buf.getvalue(); total += len(raw)
         layers.append({'x': box[0], 'y': box[1], 'w': box[2], 'h': box[3],
@@ -104,9 +106,8 @@ def main():
           '// 6-frame "The Indifferent World" streak banner, %dx%d native, %d-colour\n'
           '// shared palette, no dithering, fully opaque. Graded by grade.py onto the\n'
           '// Crimson Moon colour axis (%s) so the two banners read as one set.\n'
-          '// Layers after the first are DELTA-CROPPED: each carries only the rectangle\n'
-          '// that changed, and the renderer stacks them with cumulative opacity so\n'
-          '// earlier layers show through.\n'
+          '// Every layer is FULL-CANVAS at (0,0). They used to be delta-cropped, and the\n'
+          '// crop edges shimmered at GitHub\'s fractional display scale; see fullframes.py.\n'
           'export const ART_W = %d;\nexport const ART_H = %d;\n'
           'export const LAYERS = %s;\n'
           % (a.w, a.h, a.colours,
