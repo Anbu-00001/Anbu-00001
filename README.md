@@ -13,7 +13,7 @@ Recent work spans a tamper-evident evidence recorder for Android, a deterministi
 
 ---
 
-### Tech Stack & Tools
+### Tech Stack & Tools:
 
 <p align="left">
   <img src="https://img.shields.io/badge/Linux_Networking-000000?style=for-the-badge&logo=linux&logoColor=white&cache_seconds=1" alt="Linux Networking" />
